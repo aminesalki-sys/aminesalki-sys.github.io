@@ -38,8 +38,24 @@
     } catch(_) { /* A tracking failure must not trigger a form retry. */ }
   }
   window.ejwsTrack=track;
+  // Forward the campaign through pages without forms, including local landing pages.
+  const campaignKeys=['utm_source','utm_medium','utm_campaign','utm_content','utm_term'];
+  if(query.get('utm_source')){
+    try{campaignKeys.forEach(k=>sessionStorage.removeItem('ejws_'+k));}catch(_){}
+    campaignKeys.forEach(safeTracking);
+  }
   function appendTracking(form){
-    ['utm_source','utm_medium','utm_campaign','utm_content','utm_term'].forEach(key=>{
+    if(document.referrer){
+      try{
+        const ref=new URL(document.referrer);
+        if(ref.origin===location.origin){
+          const from=document.createElement('input');
+          from.type='hidden';from.name='page_precedente';from.value=ref.pathname.slice(0,180);
+          form.appendChild(from);
+        }
+      }catch(_){}
+    }
+    campaignKeys.forEach(key=>{
       const value=safeTracking(key); if(!value)return;
       let field=form.querySelector('input[name="'+key+'"]');
       if(!field){field=document.createElement('input');field.type='hidden';field.name=key;form.appendChild(field);} field.value=value;
@@ -53,6 +69,20 @@
       if(!/formspree\.io\/f\//i.test(form.action||''))return;
       appendTracking(form);
       const service=form.querySelector('select[name="service"]');
+      // One usable reply channel suffices for French project requests.
+      if(locale==='fr' && !form.classList.contains('audit-form')){
+        const phone=form.querySelector('input[name="phone"]');
+        const email=form.querySelector('input[name="email"]');
+        if(phone && email && email.required && !phone.required){
+          const sync=()=>{email.required=phone.value.replace(/\D/g,'').length<9;};
+          phone.addEventListener('input',sync);
+          phone.addEventListener('change',sync);
+          sync();
+          const note=document.createElement('small');
+          note.textContent='L’adresse e-mail est facultative si vous indiquez un numéro de téléphone complet.';
+          email.after(note);
+        }
+      }
       const pack=query.get('pack');
       let packOption;
       if(service && location.pathname==='/contact.html' && ['starter','business','premium'].includes(pack)){
@@ -116,7 +146,7 @@
       else if(/^tel:/i.test(href))track('click_call',{page_path:location.pathname});
       else if(a.origin===location.origin && /\/contact\.html$/.test(a.pathname))track('click_contact',{page_path:location.pathname});
     });
-    const service=safeTracking('service');
+    const service=query.get('service');
     if(service){document.querySelectorAll('form select[name="service"]').forEach(select=>{
       const term=service.toLowerCase();
       let keywords=[];
@@ -139,7 +169,7 @@
       const b=document.createElement('button');b.type='button';b.textContent=label;
       b.addEventListener('click',()=>{try{localStorage.setItem(consentKey,value);}catch(_){banner.remove();return;}banner.remove();if(value==='yes')startAnalytics();});banner.appendChild(b);
     });
-    const intro=document.querySelector('main > .hero, main > .page-hero');
+    const intro=document.querySelector('main > .hero, main > .page-hero, main > .lc-hero');
     if(intro)intro.after(banner);
     else (document.querySelector('main')||document.body).prepend(banner);
   }
