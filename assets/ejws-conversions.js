@@ -32,7 +32,10 @@
     document.head.appendChild(tag);
   }
   function track(name,details={}){
-    if(localStorage.getItem(consentKey)==='yes' && analyticsReady && typeof window.gtag==='function')window.gtag('event',name,details);
+    if(!analyticsReady || typeof window.gtag!=='function')return;
+    try {
+      if(localStorage.getItem(consentKey)==='yes')window.gtag('event',name,details);
+    } catch(_) { /* A tracking failure must not trigger a form retry. */ }
   }
   window.ejwsTrack=track;
   function appendTracking(form){
@@ -49,6 +52,15 @@
     document.querySelectorAll('form').forEach(form=>{
       if(!/formspree\.io\/f\//i.test(form.action||''))return;
       appendTracking(form);
+      const service=form.querySelector('select[name="service"]');
+      const pack=query.get('pack');
+      let packOption;
+      if(service && location.pathname==='/contact.html' && ['starter','business','premium'].includes(pack)){
+        const label='Pack '+pack[0].toUpperCase()+pack.slice(1);
+        packOption=new Option(label,label,true,true);
+        service.add(packOption);
+        service.value=label;
+      }
       // Minimal friction: only essential data on first audit contact.
       if(form.classList.contains('audit-form')){
         ['business','city'].forEach(key=>{const el=form.querySelector('[name="'+key+'"]');if(el)el.required=false;});
@@ -66,20 +78,25 @@
       if(!status){status=document.createElement('p');status.className='ejws-form-feedback';status.hidden=true;status.setAttribute('role','status');status.setAttribute('aria-live','polite');form.appendChild(status);}
       const btn=form.querySelector('button[type="submit"],input[type="submit"]');
       const original=btn ? (btn.tagName==='INPUT'?btn.value:btn.textContent) : '';
+      let sending=false;
       form.addEventListener('submit', async ev=>{
-        if(!form.checkValidity())return;
         ev.preventDefault();
+        if(sending || !form.reportValidity())return;
+        sending=true;
+        const selected=service ? service.value.slice(0,90) : 'autre';
+        const quote=packOption && packOption.selected;
         if(btn){btn.disabled=true;if(btn.tagName==='INPUT')btn.value=i18n.sending;else btn.textContent=i18n.sending;}
         status.hidden=true;status.textContent='';
         try{
           const resp=await fetch(form.action,{method:'POST',body:new FormData(form),headers:{'Accept':'application/json'}});
           if(!resp.ok)throw new Error('Form status '+resp.status);
-          const service=form.querySelector('[name="service"]');
-          track('generate_lead',{form_name:form.className||'contact',service:service?service.value.slice(0,90):'autre'});
+          track('generate_lead',{form_name:form.className||'contact',service:selected});
+          if(quote)track('request_quote',{pack});
           const audit=form.classList.contains('audit-form');
           if(audit)track('audit_request');
           location.assign('/merci.html?type='+(audit?'audit':'contact'));
         }catch(err){
+          sending=false;
           console.warn('Form delivery could not be confirmed:',err);
           status.hidden=false;
           status.appendChild(document.createTextNode(i18n.error));
@@ -97,7 +114,7 @@
       const href=a.getAttribute('href')||'';
       if(/wa\.me\//i.test(href))track('click_whatsapp',{page_path:location.pathname});
       else if(/^tel:/i.test(href))track('click_call',{page_path:location.pathname});
-      else if(a.pathname && /contact\.html/.test(a.pathname))track('request_quote',{page_path:location.pathname});
+      else if(a.origin===location.origin && /\/contact\.html$/.test(a.pathname))track('click_contact',{page_path:location.pathname});
     });
     const service=safeTracking('service');
     if(service){document.querySelectorAll('form select[name="service"]').forEach(select=>{
@@ -116,12 +133,15 @@
     if(!/^G-[A-Z0-9]{7,}$/.test((config.ga4MeasurementId||'').trim()))return;
     const saved=localStorage.getItem(consentKey);
     if(saved==='yes'){startAnalytics();return;}if(saved==='no')return;
-    const banner=document.createElement('div');banner.className='ejws-consent';banner.setAttribute('role','dialog');banner.setAttribute('aria-label','Mesure d’audience');
+    const banner=document.createElement('div');banner.className='ejws-consent';banner.setAttribute('role','region');banner.setAttribute('aria-label','Mesure d’audience');
     const p=document.createElement('p');p.textContent=i18n.consent;banner.appendChild(p);
     [['yes',i18n.accept],['no',i18n.reject]].forEach(([value,label])=>{
       const b=document.createElement('button');b.type='button';b.textContent=label;
-      b.addEventListener('click',()=>{localStorage.setItem(consentKey,value);banner.remove();if(value==='yes')startAnalytics();});banner.appendChild(b);
-    });document.body.appendChild(banner);
+      b.addEventListener('click',()=>{try{localStorage.setItem(consentKey,value);}catch(_){banner.remove();return;}banner.remove();if(value==='yes')startAnalytics();});banner.appendChild(b);
+    });
+    const intro=document.querySelector('main > .hero, main > .page-hero');
+    if(intro)intro.after(banner);
+    else (document.querySelector('main')||document.body).prepend(banner);
   }
   function ready(){initLinks();initForms();try{initAnalytics();}catch(e){console.warn('Analytics consent unavailable');}}
   if(document.readyState==='loading')document.addEventListener('DOMContentLoaded',ready,{once:true});else ready();
